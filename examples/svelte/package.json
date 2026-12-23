@@ -12,7 +12,7 @@
   "dependencies": {
     "@anil-labs/file-picker-core": "workspace:*",
     "@anil-labs/file-picker-svelte": "workspace:*",
-    "svelte": "^5.61.0"
+    "svelte": "^5.63.0"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.3",
