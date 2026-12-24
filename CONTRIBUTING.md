@@ -7,7 +7,7 @@ React, Vue, Svelte, Solid and a Web Component.
 ## Prerequisites
 
 - **Node.js** ≥ 18 (the repo tracks the current LTS in CI)
-- **pnpm** ≥ 9  `corepack enable` will provide the pinned version
+- **pnpm** ≥ 9  `npm i -g pnpm`, which then switches to the pinned version
 
 ## Getting started
 
