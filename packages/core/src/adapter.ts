@@ -9,6 +9,32 @@ import type {
 } from './types'
 import { extensionOf, mediaTypeFromMime } from './utils'
 
+/** Thrown by the REST adapter on a non-2xx response; keeps the status and parsed body. */
+export class HttpError extends Error {
+  readonly status: number
+  readonly body: unknown
+  constructor(message: string, status: number, body: unknown) {
+    super(message)
+    this.name = 'HttpError'
+    this.status = status
+    this.body = body
+  }
+}
+
+/** Best human-readable reason in an API error body (Laravel / generic `{ message, errors }`). */
+function reasonFromBody(body: unknown): string | null {
+  if (!body || typeof body !== 'object') return typeof body === 'string' && body ? body : null
+  const b = body as Record<string, unknown>
+  const errors = b.errors
+  if (errors && typeof errors === 'object') {
+    for (const v of Object.values(errors as Record<string, unknown>)) {
+      const first: unknown = Array.isArray(v) ? (v[0] as unknown) : v
+      if (typeof first === 'string' && first) return first
+    }
+  }
+  return typeof b.message === 'string' && b.message ? b.message : null
+}
+
 type Raw = Record<string, unknown>
 const str = (v: unknown, fallback = ''): string => {
   if (v == null) return fallback
@@ -316,7 +342,25 @@ export function createRestAdapter(config: RestAdapterConfig): FilePickerAdapter 
     }
     if (!headers.has('Accept')) headers.set('Accept', 'application/json')
     const res = await doFetch(path, { ...init, headers })
-    if (!res.ok) throw new Error(`${init.method ?? 'GET'} ${path} failed: ${res.status}`)
+    if (!res.ok) {
+      let body: unknown
+      try {
+        const raw = await res.text()
+        try {
+          body = raw ? (JSON.parse(raw) as unknown) : undefined
+        } catch {
+          body = raw
+        }
+      } catch {
+        body = undefined
+      }
+      const reason = reasonFromBody(body)
+      throw new HttpError(
+        `${init.method ?? 'GET'} ${path} failed: ${res.status}${reason ? ` (${reason})` : ''}`,
+        res.status,
+        body,
+      )
+    }
     if (res.status === 204) return undefined
     const text = await res.text()
     return text ? (JSON.parse(text) as unknown) : undefined

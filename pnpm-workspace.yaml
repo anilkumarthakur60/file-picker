@@ -2,6 +2,7 @@ packages:
   - packages/*
   - examples/*
   - docs
+  - e2e
 allowBuilds:
   esbuild: true
 minimumReleaseAgeExclude:
@@ -16,3 +17,6 @@ overrides:
   js-yaml@>=3.0.0 <3.15.2: ^3.15.2
   js-yaml@>=4.0.0 <4.3.2: ^4.3.2
   browserslist@<4.28.7: ^4.28.7
+permissions:
+  solid-js:
+    skills: [reactivity-diagnostics, solid-2.0, solid-2.0-cheatsheet]

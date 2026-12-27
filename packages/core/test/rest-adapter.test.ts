@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { createRestAdapter } from '../src'
+import { createRestAdapter, HttpError } from '../src'
+import type { MediaItem } from '../src'
 
 /** A fake `fetch` that records calls and returns a canned response. */
 const makeFetch = (
@@ -105,6 +106,19 @@ describe('REST adapter', () => {
     await expect(a.listMedia({ page: 1, perPage: 10 })).rejects.toThrow(/500/)
   })
 
+  it('keeps the status and the API reason on a failed response', async () => {
+    const { fn } = makeFetch(() => ({
+      status: 422,
+      body: { message: 'The given data was invalid.', errors: { alt: ['The alt is too long.'] } },
+    }))
+    const a = createRestAdapter({ baseUrl: 'https://api.test', fetch: fn })
+    const err = await a.updateMedia(3, { alt: 'x' }).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(HttpError)
+    expect((err as HttpError).status).toBe(422)
+    expect((err as HttpError).body).toMatchObject({ message: 'The given data was invalid.' })
+    expect((err as HttpError).message).toContain('The alt is too long.')
+  })
+
   it('uploadMedia posts FormData with the configured field and folder_id', async () => {
     let captured: RequestInit | undefined
     const { fn } = makeFetch((_url, init) => {
@@ -113,7 +127,7 @@ describe('REST adapter', () => {
     })
     const a = createRestAdapter({ baseUrl: 'https://api.test', fetch: fn, uploadField: 'files[]' })
     const file = new File(['x'], 'up.png', { type: 'image/png' })
-    const created = await a.uploadMedia([file], { folderId: 3 })
+    const created = (await a.uploadMedia([file], { folderId: 3 })) as MediaItem[]
     expect(created[0]?.id).toBe(9)
     const body = captured?.body as FormData
     expect(body.getAll('files[]')).toHaveLength(1)

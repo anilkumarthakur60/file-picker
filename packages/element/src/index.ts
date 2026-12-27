@@ -44,6 +44,8 @@ export class FilePickerElement extends Base {
   private renderLoadingRef: (() => string) | null = null
   private renderCardMetaRef: ((item: MediaItem) => string) | null = null
   private headerActionsRef: HTMLElement[] | null = null
+  private errorMessageRef: FilePickerOptions['errorMessage'] | null = null
+  private containerRef: FilePickerOptions['container'] | null = null
   private disposers: (() => void)[] = []
 
   static readonly observedAttributes = [
@@ -53,6 +55,7 @@ export class FilePickerElement extends Base {
     'title',
     'per-page',
     'show-selected',
+    'show-tags',
     'allow-upload',
     'allow-edit',
     'allow-delete',
@@ -174,6 +177,24 @@ export class FilePickerElement extends Base {
     return this.headerActionsRef
   }
 
+  /** Chooses the text of error toasts (set as a property, not an attribute). */
+  set errorMessage(v: FilePickerOptions['errorMessage'] | null) {
+    this.errorMessageRef = v
+    this.build()
+  }
+  get errorMessage(): FilePickerOptions['errorMessage'] | null {
+    return this.errorMessageRef
+  }
+
+  /** Where to attach the dialog (set as a property, not an attribute). */
+  set container(v: FilePickerOptions['container'] | null) {
+    this.containerRef = v
+    this.build()
+  }
+  get container(): FilePickerOptions['container'] | null {
+    return this.containerRef
+  }
+
   connectedCallback(): void {
     this.build()
   }
@@ -229,6 +250,7 @@ export class FilePickerElement extends Base {
       allowEdit: bool('allow-edit'),
       allowDelete: bool('allow-delete'),
       manageFolders: bool('manage-folders'),
+      showTags: bool('show-tags'),
       ...(this.getAttribute('title') ? { title: this.getAttribute('title') as string } : {}),
       ...(this.getAttribute('accept') ? { accept: this.getAttribute('accept') as string } : {}),
       ...(this.getAttribute('class-name')
@@ -251,6 +273,8 @@ export class FilePickerElement extends Base {
       ...(this.renderLoadingRef ? { renderLoading: this.renderLoadingRef } : {}),
       ...(this.renderCardMetaRef ? { renderCardMeta: this.renderCardMetaRef } : {}),
       ...(this.headerActionsRef ? { headerActions: this.headerActionsRef } : {}),
+      ...(this.errorMessageRef ? { errorMessage: this.errorMessageRef } : {}),
+      ...(this.containerRef ? { container: this.containerRef } : {}),
     }
 
     const core = new FilePickerCore(options)

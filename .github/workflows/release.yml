@@ -40,12 +40,15 @@ jobs:
       # it yet fall back to NPM_TOKEN ("Skipped OIDC" in the log). Set up with
       #   npm trust github <package> --repo anilkumarthakur60/file-picker \
       #     --file release.yml --allow-publish
-      # then NPM_TOKEN can be removed.
-      - name: Create release PR or publish
-        uses: changesets/action@v1
-        with:
-          version: pnpm version-packages
-          publish: pnpm release
+      # then NPM_TOKEN and the "Configure npm token" step can be removed.
+      # changesets/action v2 no longer sets up npm auth from NPM_TOKEN.
+      - name: Configure npm token
+        run: echo "//registry.npmjs.org/:_authToken=${NPM_TOKEN}" > "$HOME/.npmrc"
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Create release PR or publish
+        uses: changesets/action@v2
+        with:
+          version-script: pnpm version-packages
+          publish-script: pnpm release

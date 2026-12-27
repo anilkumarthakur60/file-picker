@@ -22,6 +22,8 @@ import type {
   MediaId,
   MediaItem,
   TypeFilterOption,
+  ErrorAction,
+  UploadFailure,
 } from './types'
 
 interface ResolvedOptions {
@@ -29,6 +31,7 @@ interface ResolvedOptions {
   perPage: number
   perPageOptions: number[]
   typeFilters: TypeFilterOption[]
+  showTags: boolean
   theme: 'light' | 'dark' | 'auto'
   className: string
   title: string
@@ -144,6 +147,12 @@ export class FilePicker {
   private readonly renderLoadingHook?: (() => string) | undefined
   private readonly renderCardMetaHook?: ((item: MediaItem) => string) | undefined
   private readonly headerActionsHook: HTMLElement[]
+  private readonly errorMessageHook?:
+    ((error: unknown, action: ErrorAction) => string | null | undefined) | undefined
+  private readonly containerOption: FilePickerOptions['container']
+  /** Wraps every layer, so they can be moved and shown in the top layer as one. */
+  private host!: HTMLElement
+  private hostObserver: MutationObserver | null = null
 
   constructor(options: FilePickerOptions) {
     if (typeof document === 'undefined') {
@@ -168,6 +177,7 @@ export class FilePicker {
       perPage: Math.max(1, Math.floor(options.perPage ?? 20)),
       perPageOptions: options.perPageOptions ?? PER_PAGE_OPTIONS,
       typeFilters: options.typeFilters ?? TYPE_FILTER_OPTIONS,
+      showTags: options.showTags ?? true,
       theme: options.theme ?? 'auto',
       className: options.className ?? '',
       title: options.title ?? this.L.title,
@@ -187,6 +197,8 @@ export class FilePicker {
     this.renderLoadingHook = options.renderLoading
     this.renderCardMetaHook = options.renderCardMeta
     this.headerActionsHook = options.headerActions ?? []
+    this.errorMessageHook = options.errorMessage
+    this.containerOption = options.container
     this.theme = this.o.theme
     this.applySelected(options.selected ?? null)
     this.overlay = el('div', {
@@ -216,7 +228,9 @@ export class FilePicker {
     )
     this.applyTheme()
     this.watchOsTheme()
-    document.body.append(
+    this.host = el(
+      'div',
+      { class: 'fp-host' },
       this.overlay,
       this.uploadOverlay,
       this.editOverlay,
@@ -225,8 +239,70 @@ export class FilePicker {
       this.toastHost,
       this.liveRegion,
     )
-    this.disposers.push(on(document, 'keydown', (e) => this.onKeydown(e)))
+    this.attachHost()
+    this.disposers.push(
+      on(document, 'keydown', (e) => this.onTab(e)),
+      // Dialog libraries (Radix) listen for Escape on `document` in the capture
+      // phase; only a capture listener on `window` runs before them.
+      on(window, 'keydown', (e: KeyboardEvent) => this.onEscape(e), { capture: true }),
+    )
     void this.loadFolders()
+  }
+
+  // ── host element ───────────────────────────────────────────────────
+
+  /** The element to live in right now; `body` when there is none (yet). */
+  private resolveContainer(): HTMLElement {
+    const c =
+      typeof this.containerOption === 'function' ? this.containerOption() : this.containerOption
+    return c?.isConnected ? c : document.body
+  }
+
+  /** Move the layers into the current container, if it changed. */
+  private attachHost(): void {
+    const target = this.resolveContainer()
+    if (this.host.parentNode !== target) target.append(this.host)
+    // Inside a container a transformed or clipping ancestor would confine
+    // `position: fixed`, so the layers go to the browser's top layer. Attached
+    // to `body` that isn't needed, and plain z-index stacking is kept.
+    if (target !== document.body && typeof this.host.showPopover === 'function') {
+      this.host.setAttribute('popover', 'manual')
+    } else {
+      this.host.removeAttribute('popover')
+    }
+  }
+
+  /** Call before showing a layer: attach, and come out on top of the host dialog. */
+  private raiseHost(): void {
+    // Another layer is already up  moving the host now would disturb it.
+    if (this.topLayer()) return
+    this.attachHost()
+    if (this.host.hasAttribute('popover')) {
+      if (this.host.matches(':popover-open')) this.host.hidePopover()
+      this.host.showPopover()
+    }
+    if (this.host.parentNode !== document.body) this.watchHost()
+  }
+
+  /** Call after hiding a layer: leave the top layer once nothing is visible. */
+  private settleHost(): void {
+    if (this.topLayer()) return
+    this.hostObserver?.disconnect()
+    this.hostObserver = null
+    if (this.toastHost.childElementCount) return
+    if (this.host.hasAttribute('popover') && this.host.matches(':popover-open')) {
+      this.host.hidePopover()
+    }
+  }
+
+  /** Close everything if the host dialog is unmounted underneath an open picker. */
+  private watchHost(): void {
+    if (this.hostObserver) return
+    this.hostObserver = new MutationObserver(() => {
+      if (this.host.isConnected) return
+      while (this.topLayer()) this.closeTopLayer()
+    })
+    this.hostObserver.observe(document.body, { childList: true, subtree: true })
   }
 
   private rootClass(base: string): string {
@@ -302,6 +378,17 @@ export class FilePicker {
     return dispose
   }
 
+  /** Error toast: the app's own reason (`errorMessage`) wins over the default label. */
+  private errorToast(label: string, err: unknown, action: ErrorAction): void {
+    let msg: string | null | undefined
+    try {
+      msg = this.errorMessageHook?.(err, action)
+    } catch {
+      msg = null
+    }
+    this.toast(msg || label, 'error')
+  }
+
   /** Show a transient toast (also announced to screen readers via `toastHost`). */
   private toast(message: string, kind: 'success' | 'error' | 'info' = 'info'): void {
     const t = el(
@@ -310,6 +397,8 @@ export class FilePicker {
       el('span', { class: 'fp-toast-ico', html: icon(kind === 'error' ? 'alert' : 'check', 16) }),
       el('span', {}, message),
     )
+    // A toast can outlive the picker, or its host dialog.
+    if (!this.toastHost.childElementCount) this.raiseHost()
     this.toastHost.append(t)
     // Self-trimming timers so toastTimers doesn't grow unbounded over a long
     // session; destroy() clears whatever is still pending.
@@ -323,7 +412,10 @@ export class FilePicker {
     }
     schedule(() => {
       t.classList.add('fp-toast--out')
-      schedule(() => t.remove(), 200)
+      schedule(() => {
+        t.remove()
+        this.settleHost()
+      }, 200)
     }, 3500)
   }
 
@@ -401,6 +493,7 @@ export class FilePicker {
 
   open(): void {
     if (this.opened) return
+    this.raiseHost()
     this.opened = true
     this.prevFocus = (document.activeElement as HTMLElement) ?? null
     this.overlay.hidden = false
@@ -417,6 +510,7 @@ export class FilePicker {
     this.overlay.hidden = true
     this.setFiltersOpen(false)
     this.unlockScroll()
+    this.settleHost()
     this.prevFocus?.focus?.()
     this.prevFocus = null
     this.emitter.emit('close')
@@ -435,6 +529,7 @@ export class FilePicker {
     this.syncCheckboxes()
     this.renderGrid()
     this.renderSelectedHosts()
+    this.renderCountChip()
   }
 
   /** Mount a trigger button into `container` that opens the picker. */
@@ -489,23 +584,15 @@ export class FilePicker {
     for (const timer of this.toastTimers) clearTimeout(timer)
     this.toastTimers.length = 0
     this.emitter.clear()
-    this.unlockScroll()
+    // Only undo our own lock  the host page may hold one of its own.
+    if (this.opened) this.unlockScroll()
+    this.hostObserver?.disconnect()
     // Tear down trigger/selected hosts the caller mounted but never disposed
     // removes their nodes and listeners so a dead instance can't respond to
     // trigger clicks. Iterate a copy since each dispose splices itself out.
     for (const dispose of [...this.mountDisposers]) dispose()
     this.mountDisposers.length = 0
-    for (const node of [
-      this.overlay,
-      this.uploadOverlay,
-      this.editOverlay,
-      this.previewOverlay,
-      this.modalHost,
-      this.toastHost,
-      this.liveRegion,
-    ]) {
-      node.remove()
-    }
+    this.host.remove()
     this.selectedHosts.clear()
     this.adapter.dispose?.()
   }
@@ -640,7 +727,7 @@ export class FilePicker {
         // A background refetch failed but content is already on screen  keep
         // it and surface the failure as a toast, rather than wiping to a
         // full-page error state.
-        this.toast(this.L.errorTitle, 'error')
+        this.errorToast(this.L.errorTitle, err, 'load')
       } else {
         this.announce(this.L.errorTitle)
       }
@@ -742,6 +829,8 @@ export class FilePicker {
       this.L.selectAction(this.selected.length),
     )
     this.disposers.push(on(this.footerPrimary, 'click', () => this.submit()))
+    // Show the chip for an initial selection (it is built hidden).
+    this.renderCountChip()
     const footer = el('div', { class: 'fp-footer' }, cancelBtn, this.footerPrimary)
 
     this.filtersEl = this.buildFilters()
@@ -911,8 +1000,12 @@ export class FilePicker {
       ),
       el('div', { class: 'fp-filter fp-filter-folder' }, this.folderFilter.el),
       el('div', { class: 'fp-filter' }, this.field(icon('search', 18), search)),
-      el('div', { class: 'fp-filter' }, this.field(icon('tag', 18), tag)),
-      el('div', { class: 'fp-filter' }, this.field(icon('filter', 18), typeSel)),
+      ...(this.o.showTags
+        ? [el('div', { class: 'fp-filter' }, this.field(icon('tag', 18), tag))]
+        : []),
+      ...(this.o.typeFilters.length
+        ? [el('div', { class: 'fp-filter' }, this.field(icon('filter', 18), typeSel))]
+        : []),
       el('div', { class: 'fp-filter-actions' }, clearBtn, refreshBtn),
     )
   }
@@ -972,7 +1065,7 @@ export class FilePicker {
       return
     }
     const hadFocus = this.gridEl.contains(document.activeElement)
-    this.gridEl.innerHTML = `<div class="fp-grid" role="listbox"${
+    this.gridEl.innerHTML = `<div class="fp-grid" role="grid"${
       this.o.multiple ? ' aria-multiselectable="true"' : ''
     } aria-label="${esc(this.L.gridLabel)}">${this.media.map((m, i) => this.cardHtml(m, i)).join('')}</div>`
     const cards = this.gridEl.querySelectorAll<HTMLElement>('.fp-card')
@@ -1047,7 +1140,13 @@ export class FilePicker {
     ].join('')
 
     const checked = isSel ? ' checked' : ''
-    return `<div class="fp-card${sel}" data-id="${esc(idStr(m.id))}" data-index="${index}" role="option" aria-selected="${isSel ? 'true' : 'false'}" aria-label="${fn}" tabindex="-1">
+    // The accessible name carries everything the card shows (type, size), so
+    // the visible text is contained in it (WCAG 2.5.3 label-in-name).
+    const label = [m.filename, (m.extension || '').toUpperCase(), formatSize(m.size)]
+      .filter(Boolean)
+      .join(', ')
+    return `<div class="fp-card${sel}" data-id="${esc(idStr(m.id))}" data-index="${index}" role="row" aria-selected="${isSel ? 'true' : 'false'}" aria-label="${esc(label)}" tabindex="-1">
+      <div class="fp-card-cell" role="gridcell">
       ${thumb}
       <label class="fp-card-check" data-action="check" aria-hidden="true"><input type="checkbox"${checked} tabindex="-1" /></label>
       <div class="fp-card-actions">${actions}</div>
@@ -1056,6 +1155,7 @@ export class FilePicker {
         <span class="fp-card-name" title="${esc(m.filename)}">${esc(m.filename)}</span>
       </div>
       <div class="fp-card-meta">${this.renderCardMetaHook ? this.renderCardMetaHook(m) : `<span>${ext}</span><span>·</span><span>${formatSize(m.size)}</span>`}</div>
+      </div>
     </div>`
   }
 
@@ -1406,6 +1506,7 @@ export class FilePicker {
         input,
       ),
     )
+    this.raiseHost()
     this.uploadOverlay.hidden = false
     setTimeout(() => drop.focus(), 0)
   }
@@ -1415,8 +1516,13 @@ export class FilePicker {
     this.flush(this.modalDisposers)
     this.uploadFolderSelect?.destroy()
     this.uploadFolderSelect = undefined
+    this.settleHost()
     this.modalPrevFocus?.focus?.()
     this.modalPrevFocus = null
+  }
+
+  private toastFailures(failed: UploadFailure[]): void {
+    for (const f of failed) this.toast(`${f.file.name}: ${f.reason}`, 'error')
   }
 
   private async doUpload(files: File[]): Promise<void> {
@@ -1426,7 +1532,19 @@ export class FilePicker {
     drop?.classList.add('fp-drop--busy')
     try {
       const folderId = isFolderId(this.uploadFolder) ? this.uploadFolder : null
-      const created = await this.adapter.uploadMedia(files, { folderId })
+      const res = await this.adapter.uploadMedia(files, { folderId })
+      const created = Array.isArray(res) ? res : res.items
+      const failed = Array.isArray(res) ? [] : res.failed
+      if (!created.length && failed.length) {
+        // Nothing went through: keep the dialog open so the person can retry.
+        this.toast(this.L.uploadSomeFailed(failed.length), 'error')
+        this.toastFailures(failed)
+        this.emitter.emit(
+          'error',
+          new Error(failed.map((f) => `${f.file.name}: ${f.reason}`).join('; ')),
+        )
+        return
+      }
       this.closeUpload()
       await this.loadFolders()
       this.filterFolder = this.uploadFolder
@@ -1434,9 +1552,13 @@ export class FilePicker {
       this.page = 1
       await this.fetchData()
       this.toast(this.L.uploaded(created.length), 'success')
+      if (failed.length) {
+        this.toast(this.L.uploadSomeFailed(failed.length), 'error')
+        this.toastFailures(failed)
+      }
       this.emitter.emit('upload', created)
     } catch (err) {
-      this.toast(this.L.uploadFailed, 'error')
+      this.errorToast(this.L.uploadFailed, err, 'upload')
       this.emitter.emit('error', err)
     } finally {
       this.uploading = false
@@ -1661,6 +1783,7 @@ export class FilePicker {
         ),
       ),
     )
+    this.raiseHost()
     this.editOverlay.hidden = false
     setTimeout(() => alt.focus(), 0)
   }
@@ -1670,6 +1793,7 @@ export class FilePicker {
     this.flush(this.modalDisposers)
     this.editFolderSelect?.destroy()
     this.editFolderSelect = undefined
+    this.settleHost()
     this.modalPrevFocus?.focus?.()
     this.modalPrevFocus = null
   }
@@ -1690,7 +1814,7 @@ export class FilePicker {
       this.renderSelectedHosts()
       this.toast(this.L.saved, 'success')
     } catch (err) {
-      this.toast(this.L.saveFailed, 'error')
+      this.errorToast(this.L.saveFailed, err, 'save')
       this.emitter.emit('error', err)
     }
   }
@@ -1757,6 +1881,7 @@ export class FilePicker {
     // The close button is a child of the body (anchored to the media, not the
     // viewport), and the body was just cleared  so re-append it after the media.
     this.previewBody.append(node, this.previewClose)
+    this.raiseHost()
     this.previewOverlay.hidden = false
     this.previewOverlay.querySelector<HTMLButtonElement>('.fp-preview-close')?.focus()
   }
@@ -1764,6 +1889,7 @@ export class FilePicker {
   private closePreview(): void {
     this.previewOverlay.hidden = true
     clear(this.previewBody) // detaches <video>/<audio> and stops playback
+    this.settleHost()
     this.modalPrevFocus?.focus?.()
     this.modalPrevFocus = null
   }
@@ -1776,7 +1902,7 @@ export class FilePicker {
       await this.loadFolders()
       return folder
     } catch (err) {
-      this.toast(this.L.createFolderFailed, 'error')
+      this.errorToast(this.L.createFolderFailed, err, 'createFolder')
       this.emitter.emit('error', err)
       return null
     }
@@ -1788,7 +1914,7 @@ export class FilePicker {
       await this.loadFolders()
       return folder
     } catch (err) {
-      this.toast(this.L.renameFolderFailed, 'error')
+      this.errorToast(this.L.renameFolderFailed, err, 'renameFolder')
       this.emitter.emit('error', err)
       return null
     }
@@ -1803,7 +1929,7 @@ export class FilePicker {
         void this.fetchData()
       }
     } catch (err) {
-      this.toast(this.L.deleteFolderFailed, 'error')
+      this.errorToast(this.L.deleteFolderFailed, err, 'deleteFolder')
       this.emitter.emit('error', err)
     }
   }
@@ -1829,7 +1955,7 @@ export class FilePicker {
       this.toast(this.L.fileDeleted, 'success')
       this.emitter.emit('delete', item)
     } catch (err) {
-      this.toast(this.L.deleteFailed, 'error')
+      this.errorToast(this.L.deleteFailed, err, 'delete')
       this.emitter.emit('error', err)
     }
   }
@@ -1877,6 +2003,7 @@ export class FilePicker {
       const i = this.miniStack.indexOf(overlay)
       if (i >= 0) this.miniStack.splice(i, 1)
       this.miniCancel.delete(overlay)
+      this.settleHost()
       prevFocus?.focus?.()
     }
     const footer = el('div', { class: 'fp-mini-foot' })
@@ -1908,6 +2035,7 @@ export class FilePicker {
     overlay.addEventListener('click', (e) => {
       if (e.target === overlay) cancel()
     })
+    this.raiseHost()
     this.modalHost.append(overlay)
     this.miniStack.push(overlay)
     setTimeout(() => {
@@ -1922,27 +2050,43 @@ export class FilePicker {
 
   // ── misc ───────────────────────────────────────────────────────────
 
-  private onKeydown(e: KeyboardEvent): void {
-    if (e.key === 'Tab') {
-      const layer = this.topLayer()
-      if (layer) this.trapTab(layer, e)
-      return
-    }
-    if (e.key !== 'Escape') return
-    // Close only the topmost layer, in stacking order.
-    if (this.miniStack.length) {
-      const top = this.miniStack[this.miniStack.length - 1]
-      if (top) this.miniCancel.get(top)?.()
+  private onTab(e: KeyboardEvent): void {
+    if (e.key !== 'Tab') return
+    const layer = this.topLayer()
+    if (layer) this.trapTab(layer, e)
+  }
+
+  /** Escape belongs to the picker while any of its layers is up, and to nobody else. */
+  private onEscape(e: KeyboardEvent): void {
+    if (e.key !== 'Escape' || !this.topLayer()) return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    this.closeTopLayer()
+  }
+
+  /** Close only the topmost layer, in stacking order. */
+  private closeTopLayer(): void {
+    const mini = this.miniStack[this.miniStack.length - 1]
+    if (mini) {
+      this.miniCancel.get(mini)?.()
       return
     }
     if (!this.previewOverlay.hidden) return this.closePreview()
-    if (!this.editOverlay.hidden) return this.closeEdit()
-    if (!this.uploadOverlay.hidden) return this.closeUpload()
+    // An open folder dropdown closes before the dialog it sits in.
+    if (!this.editOverlay.hidden) {
+      if (!this.editFolderSelect?.dismiss()) this.closeEdit()
+      return
+    }
+    if (!this.uploadOverlay.hidden) {
+      if (!this.uploadFolderSelect?.dismiss()) this.closeUpload()
+      return
+    }
+    if (this.folderFilter.dismiss()) return
     if (this.dialogCard.classList.contains('fp-dialog--filters')) {
       this.setFiltersOpen(false)
       return
     }
-    if (this.opened) this.close()
+    this.close()
   }
 
   /** The topmost visible overlay (mini-modal ▸ preview ▸ edit ▸ upload ▸ main). */

@@ -19,7 +19,7 @@ interface FilePickerAdapter {
   listMedia(query: MediaQuery): Promise<MediaPage>
   deleteMedia(id: MediaId): Promise<void>
   updateMedia(id: MediaId, patch: Partial<MediaEditForm>): Promise<MediaItem>
-  uploadMedia(files: File[], opts: { folderId: MediaId | null }): Promise<MediaItem[]>
+  uploadMedia(files: File[], opts: { folderId: MediaId | null }): Promise<MediaItem[] | UploadResult>
   listFolders(): Promise<MediaFolder[]>
   createFolder(name: string): Promise<MediaFolder>
   renameFolder(id: MediaId, name: string): Promise<MediaFolder>
@@ -32,7 +32,7 @@ interface FilePickerAdapter {
 | `listMedia(query)` | The grid loads or a filter / page / folder changes | A `MediaPage` (items + total) |
 | `deleteMedia(id)` | The user deletes an item | `void` |
 | `updateMedia(id, patch)` | The user saves a field in the edit dialog | The updated `MediaItem` |
-| `uploadMedia(files, { folderId })` | The user uploads files | The created `MediaItem[]` |
+| `uploadMedia(files, { folderId })` | The user uploads files | The created `MediaItem[]`, or `{ items, failed }` |
 | `listFolders()` | The picker opens / folders change | All `MediaFolder[]` |
 | `createFolder(name)` | The user creates a folder | The new `MediaFolder` |
 | `renameFolder(id, name)` | The user renames a folder | The updated `MediaFolder` |
@@ -47,6 +47,23 @@ IDs may be **numbers or strings** (`type MediaId = string | number`). A `folderI
 `folder`. Apply those on your backend and return the matching page plus the overall `total` so the
 picker can render pagination.
 :::
+
+### Uploads that succeed in part
+
+When some files are refused, return the ones that were stored together with the reasons for the rest:
+
+```ts
+async uploadMedia(files, { folderId }) {
+  const { stored, refused } = await client.media.upload(files, folderId)
+  return {
+    items: stored.map(toMediaItem),
+    failed: refused.map((r) => ({ file: files[r.index], reason: r.message })),
+  }
+}
+```
+
+The picker adds the stored items and shows one toast per refused file. If every file is refused, the
+upload dialog stays open. Throw to fail the whole upload.
 
 ## `createMemoryAdapter()`
 
@@ -127,6 +144,12 @@ const adapter = createRestAdapter({
 - **Update body** (`toUpdateBody`): `filename`, `alt`, `tags` and `folder_id`, sent as `PUT`.
 - **Upload**: a `multipart/form-data` `POST` with files under `uploadField` and, when set,
   `folder_id`.
+
+### Failed requests
+
+A non-2xx response throws an `HttpError` with the `status` and the parsed `body`, so a backend's
+validation message is not lost. Use it with
+[`errorMessage`](/guide/features#error-messages) to show the reason to the user.
 
 ### Adapting a different API
 
