@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   # Re-run a release without inventing a commit  needed whenever a run failed
-  # for a reason outside the repo (a missing NPM_TOKEN, an unconfigured scope).
+  # for a reason outside the repo (an expired npm trusted publisher).
   workflow_dispatch:
 
 # Only one release run at a time.
@@ -34,19 +34,13 @@ jobs:
       # When changesets exist -> opens/updates a "Version Packages" PR.
       # When that PR is merged (no changesets left) -> builds and publishes to npm.
       #
-      # pnpm publishes via npm trusted publishing when the package trusts this
-      # workflow: it swaps the job's OIDC token (`id-token: write` above) for a
-      # short-lived npm token and attaches provenance. Packages that don't trust
-      # it yet fall back to NPM_TOKEN ("Skipped OIDC" in the log). Set up with
+      # pnpm publishes via npm trusted publishing: it swaps the job's OIDC token
+      # (`id-token: write` above) for a short-lived npm token and attaches
+      # provenance. There is no NPM_TOKEN. Every package must trust this workflow:
       #   npm trust github <package> --repo anilkumarthakur60/file-picker \
       #     --file release.yml --allow-publish
-      # then NPM_TOKEN and the "Configure npm token" step can be removed.
-      # changesets/action v2 no longer sets up npm auth from NPM_TOKEN.
-      - name: Configure npm token
-        run: echo "//registry.npmjs.org/:_authToken=${NPM_TOKEN}" > "$HOME/.npmrc"
-        env:
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-
+      # A new entry expires unless its first publish happens within 2 days; npm
+      # then answers "package not found". Revoke it and create it again.
       - name: Create release PR or publish
         uses: changesets/action@v2
         with:
