@@ -70,6 +70,7 @@ export default tseslint.config(
     files: [
       'packages/*/test/**/*.{ts,tsx}',
       'examples/**/*.{ts,tsx}',
+      'e2e/**/*.{ts,tsx}',
       'scripts/**/*.{js,mjs}',
       'docs/**/*.{ts,mts}',
     ],

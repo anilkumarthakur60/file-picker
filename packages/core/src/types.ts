@@ -101,8 +101,15 @@ export interface FilePickerAdapter {
   deleteMedia(id: MediaId): Promise<void>
   /** Patch a media item's metadata; returns the updated item. */
   updateMedia(id: MediaId, patch: Partial<MediaEditForm>): Promise<MediaItem>
-  /** Upload files into a folder (null → Uncategorized); returns created items. */
-  uploadMedia(files: File[], opts: { folderId: MediaId | null }): Promise<MediaItem[]>
+  /**
+   * Upload files into a folder (null → Uncategorized). Return the created
+   * items, or `{ items, failed }` when some files were refused. Throw to fail
+   * the whole batch.
+   */
+  uploadMedia(
+    files: File[],
+    opts: { folderId: MediaId | null },
+  ): Promise<MediaItem[] | UploadResult>
   /** List all folders. */
   listFolders(): Promise<MediaFolder[]>
   /** Create a folder by name. */
@@ -119,6 +126,22 @@ export interface FilePickerAdapter {
   dispose?(): void
 }
 
+/** A file the backend refused during an otherwise successful upload. */
+export interface UploadFailure {
+  file: File
+  reason: string
+}
+
+/** Result of a partially successful upload. */
+export interface UploadResult {
+  items: MediaItem[]
+  failed: UploadFailure[]
+}
+
+/** What the picker was doing when an adapter call failed. */
+export type ErrorAction =
+  'load' | 'upload' | 'save' | 'delete' | 'createFolder' | 'renameFolder' | 'deleteFolder'
+
 /**
  * Every user-facing string the picker renders. Pass a `Partial<FilePickerLabels>`
  * as the `labels` option to translate or reword any of them; function-valued
@@ -133,7 +156,7 @@ export interface FilePickerLabels {
   selectAction: (n: number) => string
   clearSelection: string
   selected: (n: number) => string
-  /** Accessible name for the media grid (role="listbox"). */
+  /** Accessible name for the media grid (role="grid"). */
   gridLabel: string
   /** Default label for a mounted trigger button (overridable per mount). */
   triggerLabel: string
@@ -176,6 +199,8 @@ export interface FilePickerLabels {
   dropHint: string
   uploaded: (n: number) => string
   uploadFailed: string
+  /** Toast headline when some (not all) files of an upload were refused. */
+  uploadSomeFailed: (n: number) => string
   uploadSkipped: (n: number) => string
   editTitle: string
   filename: string
@@ -221,12 +246,27 @@ export interface FilePickerOptions {
   multiple?: boolean
   /** Initially-selected item(s). */
   selected?: MediaItem[] | MediaItem | null
-  /** Items per page. @default 24 */
+  /** Items per page. @default 20 */
   perPage?: number
-  /** Options offered in the "per page" selector. @default [12, 24, 48, 96] */
+  /** Options offered in the "per page" selector. @default [10, 20, 50, 100, 200] */
   perPageOptions?: number[]
-  /** Type-filter options. Defaults to the built-in set. */
+  /** Type-filter options. Defaults to the built-in set; `[]` hides the type filter. */
   typeFilters?: TypeFilterOption[]
+  /** Show the tag filter field. Turn off when the backend has no tags. @default true */
+  showTags?: boolean
+  /**
+   * Choose the text of an error toast. Return a string to show that reason
+   * (e.g. the backend's message), or `null`/`undefined` to keep the default label.
+   */
+  errorMessage?: (error: unknown, action: ErrorAction) => string | null | undefined
+  /**
+   * Where to attach the picker, instead of `document.body`. Pass the content
+   * element of a modal dialog (Radix, …) to open the picker from inside it; the
+   * picker still covers the whole window. A function is called on every open, so
+   * a ref that is empty at first works; `null` means `document.body`.
+   * @default document.body
+   */
+  container?: HTMLElement | (() => HTMLElement | null)
   /**
    * Color theme. `'auto'` follows the OS. The picker renders no theme-toggle
    * UI of its own  drive it from your app (e.g. mirror your navbar's switch)

@@ -2,6 +2,7 @@ packages:
   - packages/*
   - examples/*
   - docs
+  - e2e
 allowBuilds:
   esbuild: true
 minimumReleaseAgeExclude:

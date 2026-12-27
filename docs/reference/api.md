@@ -30,7 +30,10 @@ const picker = new FilePicker(options)
 | `selected` | `MediaItem[] \| MediaItem \| null` | `null` | Initially-selected item(s). |
 | `perPage` | `number` | `20` | Items per page. A value outside `perPageOptions` is folded into the selector so it always shows the real page size. |
 | `perPageOptions` | `number[]` | `[10, 20, 50, 100, 200]` | Choices in the "per page" selector. |
-| `typeFilters` | `TypeFilterOption[]` | built-in set | Type-filter dropdown options. |
+| `typeFilters` | `TypeFilterOption[]` | built-in set | Type-filter dropdown options. `[]` hides the type filter. |
+| `showTags` | `boolean` | `true` | Show the tag filter. Turn it off when your backend has no tags. |
+| `errorMessage` | `(error: unknown, action: ErrorAction) => string \| null \| undefined` |  | Text of an error toast. Return `null` to keep the default label. See [Error messages](/guide/features#error-messages). |
+| `container` | `HTMLElement \| (() => HTMLElement \| null)` | `document.body` | Where to attach the picker. A function is called on every open. See [Inside a modal dialog](/guide/features#inside-a-modal-dialog). |
 | `theme` | `'light' \| 'dark' \| 'auto'` | `'auto'` | Color theme (switchable at runtime  see `setTheme`). The picker renders no theme toggle of its own; drive it from your app. |
 | `className` | `string` | `''` | Extra class on the picker root. |
 | `title` | `string` | `'Media Library'` | Dialog title. |
@@ -123,7 +126,7 @@ interface FilePickerAdapter {
   listMedia(query: MediaQuery): Promise<MediaPage>
   deleteMedia(id: MediaId): Promise<void>
   updateMedia(id: MediaId, patch: Partial<MediaEditForm>): Promise<MediaItem>
-  uploadMedia(files: File[], opts: { folderId: MediaId | null }): Promise<MediaItem[]>
+  uploadMedia(files: File[], opts: { folderId: MediaId | null }): Promise<MediaItem[] | UploadResult>
   listFolders(): Promise<MediaFolder[]>
   createFolder(name: string): Promise<MediaFolder>
   renameFolder(id: MediaId, name: string): Promise<MediaFolder>
@@ -200,6 +203,26 @@ interface MediaEditForm {
   folderId: MediaId | null
 }
 
+/** What `uploadMedia` may return when some files were refused. */
+interface UploadResult {
+  items: MediaItem[]
+  failed: UploadFailure[]
+}
+
+interface UploadFailure {
+  file: File
+  reason: string
+}
+
+type ErrorAction =
+  | 'load'
+  | 'upload'
+  | 'save'
+  | 'delete'
+  | 'createFolder'
+  | 'renameFolder'
+  | 'deleteFolder'
+
 interface TypeFilterOption {
   label: string
   value: string
@@ -224,8 +247,9 @@ Helpers exported from the core, useful when mapping raw rows into `MediaItem`s o
 | `mediaTypeFromMime` | `(mimeType: string, extension?: string) => MediaType` | Derive a `MediaType` from a MIME type / extension. |
 | `extensionOf` | `(filename: string) => string` | Lowercase extension (without the dot). |
 | `icon` | `(name: string, size?: number) => string` | Inline SVG markup for a built-in icon (default size `20`). |
+| `HttpError` | `class extends Error` | Thrown by `createRestAdapter` on a non-2xx response; carries `status` and the parsed `body`. |
 | `TYPE_FILTER_OPTIONS` | `TypeFilterOption[]` | The default type-filter set. |
-| `PER_PAGE_OPTIONS` | `number[]` | `[12, 24, 48, 96]`. |
+| `PER_PAGE_OPTIONS` | `number[]` | `[10, 20, 50, 100, 200]`. |
 
 ```ts
 import { formatSize, mediaTypeFromMime, extensionOf } from '@anil-labs/file-picker-core'

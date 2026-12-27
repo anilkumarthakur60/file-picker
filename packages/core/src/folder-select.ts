@@ -125,6 +125,14 @@ export class FolderSelect {
     if (!silent) this.opts.onChange(value)
   }
 
+  /** Close the dropdown if it is open; returns whether it was. */
+  dismiss(): boolean {
+    if (!this.open) return false
+    this.setOpen(false)
+    this.trigger.focus()
+    return true
+  }
+
   /** Re-read folders and re-render (call after the folder list changes). */
   refresh(): void {
     if (this.open) this.renderList()

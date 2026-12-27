@@ -1,5 +1,6 @@
 export { FilePicker } from './file-picker'
 export { createMemoryAdapter, createRestAdapter } from './adapter'
+export { HttpError } from './adapter'
 export type { MemoryAdapterSeed, RestAdapterConfig, RestEndpoints } from './adapter'
 export {
   getFileIcon,
@@ -30,4 +31,7 @@ export type {
   MediaQuery,
   MediaType,
   TypeFilterOption,
+  ErrorAction,
+  UploadFailure,
+  UploadResult,
 } from './types'

@@ -72,7 +72,7 @@ describe('memory adapter', () => {
   it('uploadMedia adds derived items', async () => {
     const a = createMemoryAdapter({ latency: 0 })
     const file = new File(['x'], 'photo.jpg', { type: 'image/jpeg' })
-    const created = await a.uploadMedia([file], { folderId: null })
+    const created = (await a.uploadMedia([file], { folderId: null })) as MediaItem[]
     expect(created).toHaveLength(1)
     expect(created[0]?.type).toBe('image')
     expect(created[0]?.filename).toBe('photo.jpg')

@@ -87,6 +87,9 @@ The toolbar offers three independent filters, all passed to `listMedia(query)`:
   documents, spreadsheets, presentations and text. Customize the options with `typeFilters`; the
   default set is exported as [`TYPE_FILTER_OPTIONS`](/reference/api#utilities).
 
+Hide what your backend doesn't support: `typeFilters: []` removes the type filter and `showTags: false`
+the tag filter.
+
 Because these arrive in the adapter query, filtering runs wherever your data lives  server-side for
 REST, in-memory for the memory adapter.
 
@@ -155,6 +158,23 @@ separate visually-hidden live region announces grid status as it changes  loadin
 and load errors  so assistive tech follows along without any visual cue. All of the wording is
 translatable through [`labels`](/guide/i18n).
 
+### Error messages
+
+By default an error toast shows a fixed label such as "Delete failed". Use `errorMessage` to show the
+real reason; return `null` to keep the label:
+
+```ts
+import { FilePicker, HttpError } from '@anil-labs/file-picker-core'
+
+new FilePicker({
+  adapter,
+  errorMessage: (error, action) =>
+    error instanceof HttpError && error.status === 422
+      ? (error.body as { message?: string }).message
+      : null,
+})
+```
+
 ## Keyboard navigation
 
 The media grid is fully keyboard operable. Cards share a **roving tabindex**, so **Tab** enters the
@@ -165,6 +185,7 @@ grid once and the arrow keys take over from there:
 - **Home** / **End** jump to the first / last item.
 - **Enter** / **Space** toggle selection on the focused card.
 - **Shift + arrow** extends the selection as you move, in `multiple` mode.
+- **Escape** closes the topmost layer only: an open dropdown, a dialog, then the picker itself.
 
 ## Layout
 
@@ -200,3 +221,29 @@ picker.open()
 ```
 
 See the [API reference](/reference/api) for the full list of options, methods and events.
+
+## Inside a modal dialog
+
+A modal dialog such as Radix or shadcn/ui treats everything outside its content element as "outside":
+clicking the picker would close the dialog. Set `container` to that content element. The picker still
+covers the whole window, and Escape closes the picker without closing the dialog.
+
+```tsx
+const content = useRef<HTMLDivElement>(null)
+
+const { open } = useFilePicker({
+  adapter,
+  // A function, because the ref is still empty when the picker is created.
+  container: () => content.current,
+})
+
+return (
+  <Dialog.Content ref={content}>
+    <button onClick={open}>Choose media</button>
+  </Dialog.Content>
+)
+```
+
+The function is called on every open; when it returns `null` the picker is attached to `body`. With a
+`container` the picker uses the browser's top layer (the Popover API). Browsers without it still show
+the picker, but a dialog positioned with `transform` confines it to the dialog's box.

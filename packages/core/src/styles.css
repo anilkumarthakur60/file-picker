@@ -72,6 +72,21 @@
   --fp-shadow: 0 12px 44px rgba(0, 0, 0, 0.5);
 }
 
+/* ── host ─────────────────────────────────────────────────────────── */
+/* Undo the browser's popover box: the host only carries the layers into the top
+ * layer, they size themselves against the window. */
+.fp-host[popover] {
+  inset: 0 auto auto 0;
+  width: 0;
+  height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  background: none;
+  color: inherit;
+}
+
 /* ── overlays ─────────────────────────────────────────────────────── */
 .fp-overlay {
   position: fixed;
@@ -124,6 +139,8 @@
   border-radius: 999px;
   background: var(--fp-accent-soft);
   color: var(--fp-accent);
+  /* Pulled towards the text color: plain accent on its own tint misses 4.5:1. */
+  color: color-mix(in srgb, var(--fp-accent) 85%, var(--fp-fg));
   font-family: inherit;
   font-size: 13px;
   font-weight: 600;
@@ -342,6 +359,8 @@
 .fp-fs-opt--active {
   background: var(--fp-accent-soft);
   color: var(--fp-accent);
+  /* Pulled towards the text color: plain accent on its own tint misses 4.5:1. */
+  color: color-mix(in srgb, var(--fp-accent) 85%, var(--fp-fg));
 }
 .fp-fs-opt-ico {
   display: inline-flex;
@@ -416,6 +435,9 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(var(--fp-card-min), 1fr));
   gap: 12px;
+}
+.fp-card-cell {
+  display: contents;
 }
 .fp-card {
   position: relative;
@@ -840,6 +862,8 @@
   border-radius: 999px;
   background: var(--fp-accent-soft);
   color: var(--fp-accent);
+  /* Pulled towards the text color: plain accent on its own tint misses 4.5:1. */
+  color: color-mix(in srgb, var(--fp-accent) 85%, var(--fp-fg));
   font-size: 12px;
   font-weight: 600;
 }

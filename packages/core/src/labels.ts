@@ -57,6 +57,7 @@ export const defaultLabels: FilePickerLabels = {
   dropHint: 'Click to select files, or drag & drop',
   uploaded: (n) => (n === 1 ? 'Uploaded 1 file' : `Uploaded ${n} files`),
   uploadFailed: 'Upload failed',
+  uploadSomeFailed: (n) => (n === 1 ? '1 file was not uploaded' : `${n} files were not uploaded`),
   uploadSkipped: (n) => `${n} file${n === 1 ? '' : 's'} skipped  wrong type`,
   editTitle: 'Edit Media',
   filename: 'Filename',

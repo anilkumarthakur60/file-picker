@@ -86,6 +86,188 @@ describe('FilePicker', () => {
     fp.destroy()
   })
 
+  it('keeps the count chip and footer button in sync with setSelected()', () => {
+    const adapter = createMemoryAdapter({ media: [media(1), media(2)], latency: 0 })
+    const fp = new FilePicker({ adapter, multiple: true, selected: [media(1), media(2)] })
+    const chip = (): HTMLButtonElement => document.querySelector<HTMLButtonElement>('.fp-chip')!
+    const primary = (): HTMLElement =>
+      document.querySelector<HTMLElement>('.fp-footer .fp-btn--primary')!
+
+    // Initial selection is reflected right away.
+    expect(chip().hidden).toBe(false)
+    const initialChip = chip().textContent
+    const initialButton = primary().textContent
+
+    fp.setSelected([media(1)])
+    expect(chip().hidden).toBe(false)
+    expect(chip().textContent).not.toBe(initialChip)
+    expect(primary().textContent).not.toBe(initialButton)
+
+    fp.setSelected([])
+    expect(chip().hidden).toBe(true)
+    fp.destroy()
+  })
+
+  it('shows the reason from errorMessage in the error toast, else the default label', async () => {
+    const base = createMemoryAdapter({ media: [media(1)], latency: 0 })
+    const adapter: FilePickerAdapter = {
+      ...base,
+      deleteMedia: () => Promise.reject(new Error('used by room type Deluxe')),
+    }
+    const fp = new FilePicker({
+      adapter,
+      errorMessage: (e, action) => (action === 'delete' ? (e as Error).message : null),
+    })
+    fp.open()
+    await tick()
+    document.querySelector<HTMLElement>('[data-action="delete"]')?.click()
+    document.querySelector<HTMLElement>('.fp-mini .fp-btn--danger')?.click()
+    await tick()
+    expect(document.querySelector('.fp-toast--error')?.textContent).toBe('used by room type Deluxe')
+    fp.destroy()
+  })
+
+  it('reports files an upload refused while keeping the ones that went through', async () => {
+    const base = createMemoryAdapter({ latency: 0 })
+    const bad = new File(['x'], 'bad.exe')
+    const good = new File(['x'], 'ok.png', { type: 'image/png' })
+    const adapter: FilePickerAdapter = {
+      ...base,
+      uploadMedia: async (files, opts) => ({
+        items: (await base.uploadMedia([files[0]!], opts)) as MediaItem[],
+        failed: [{ file: bad, reason: 'type not allowed' }],
+      }),
+    }
+    const fp = new FilePicker({ adapter })
+    let uploaded = 0
+    fp.on('upload', (items) => (uploaded = items.length))
+    fp.open()
+    await tick()
+    document.querySelector<HTMLElement>('button[title="Upload"]')?.click()
+    const input = document.querySelector<HTMLInputElement>('input.fp-file-input')!
+    Object.defineProperty(input, 'files', { value: [good, bad] })
+    input.dispatchEvent(new Event('change'))
+    await tick()
+    await tick()
+    const toasts = Array.from(document.querySelectorAll('.fp-toast--error')).map(
+      (t) => t.textContent,
+    )
+    expect(uploaded).toBe(1)
+    expect(toasts).toContain('bad.exe: type not allowed')
+    fp.destroy()
+  })
+
+  it('hides the type select when typeFilters is empty and the tag field with showTags: false', () => {
+    const adapter = createMemoryAdapter({ latency: 0 })
+    const fp = new FilePicker({ adapter, typeFilters: [], showTags: false })
+    expect(document.querySelector('.fp-filters select.fp-select')).toBeNull()
+    expect(document.querySelectorAll('.fp-filters .fp-filter input[type="search"]')).toHaveLength(1)
+    fp.destroy()
+  })
+
+  it('attaches to a custom container', () => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const adapter = createMemoryAdapter({ latency: 0 })
+    const fp = new FilePicker({ adapter, container: host })
+    expect(host.querySelector('.fp-overlay')).not.toBeNull()
+    fp.destroy()
+    expect(host.querySelector('.fp-overlay')).toBeNull()
+  })
+
+  it('container as a function is resolved on every open, falling back to body', () => {
+    const a = document.createElement('div')
+    const b = document.createElement('div')
+    document.body.append(a, b)
+    let current: HTMLElement | null = null
+    const fp = new FilePicker({
+      adapter: createMemoryAdapter({ latency: 0 }),
+      container: () => current,
+    })
+    const parent = (): Element | null | undefined =>
+      document.querySelector('.fp-host')?.parentElement
+    for (const [next, expected] of [
+      [null, document.body],
+      [a, a],
+      [b, b],
+      [null, document.body],
+    ] as const) {
+      current = next
+      fp.open()
+      expect(parent()).toBe(expected)
+      fp.close()
+    }
+    expect(document.querySelectorAll('.fp-overlay')).toHaveLength(4)
+    fp.destroy()
+    expect(document.querySelector('.fp-host')).toBeNull()
+  })
+
+  it('closes and unlocks scrolling when its container is removed while open', async () => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const fp = new FilePicker({
+      adapter: createMemoryAdapter({ latency: 0 }),
+      container: () => host,
+    })
+    fp.open()
+    expect(document.body.style.overflow).toBe('hidden')
+    host.remove()
+    await tick()
+    expect(fp.isOpen).toBe(false)
+    expect(document.body.style.overflow).toBe('')
+    // The next open works again, in body.
+    fp.open()
+    expect(document.querySelector('.fp-host')?.parentElement).toBe(document.body)
+    fp.close()
+    fp.destroy()
+  })
+
+  it('destroy() works after the container was unmounted, and keeps a foreign scroll lock', () => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const fp = new FilePicker({ adapter: createMemoryAdapter({ latency: 0 }), container: host })
+    host.remove()
+    document.body.style.overflow = 'clip'
+    fp.destroy()
+    expect(host.querySelector('.fp-host')).toBeNull()
+    expect(document.body.style.overflow).toBe('clip')
+  })
+
+  it('keeps Escape to itself while open, one layer at a time', () => {
+    const fp = new FilePicker({ adapter: createMemoryAdapter({ latency: 0 }) })
+    let seen = 0
+    const spy = (): void => void seen++
+    document.addEventListener('keydown', spy, true)
+    const esc = (): boolean =>
+      document.body.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+      )
+    fp.open()
+    document.querySelector<HTMLElement>('.fp-fs-trigger')?.click()
+    esc() // folder dropdown
+    expect(document.querySelector('.fp-fs--open')).toBeNull()
+    expect(fp.isOpen).toBe(true)
+    esc()
+    expect(fp.isOpen).toBe(false)
+    expect(seen).toBe(0)
+    esc()
+    expect(seen).toBe(1)
+    document.removeEventListener('keydown', spy, true)
+    fp.destroy()
+  })
+
+  it('cards use grid semantics with a label that includes type and size', async () => {
+    const adapter = createMemoryAdapter({ media: [media(1)], latency: 0 })
+    const fp = new FilePicker({ adapter })
+    fp.open()
+    await tick()
+    const card = document.querySelector('.fp-card')!
+    expect(card.getAttribute('role')).toBe('row')
+    expect(card.querySelector('[role="gridcell"]')).not.toBeNull()
+    expect(card.getAttribute('aria-label')).toMatch(/^f1\.png, PNG, /)
+    fp.destroy()
+  })
+
   it('setTheme switches the theme at runtime and emits', () => {
     const adapter = createMemoryAdapter({ latency: 0 })
     const fp = new FilePicker({ adapter, theme: 'dark' })
@@ -146,16 +328,16 @@ describe('FilePicker', () => {
     fp.destroy()
   })
 
-  it('the grid is a keyboard-operable listbox', async () => {
+  it('the grid is a keyboard-operable grid', async () => {
     const adapter = createMemoryAdapter({ media: [media(1), media(2), media(3)], latency: 0 })
     const fp = new FilePicker({ adapter, multiple: true })
     fp.open()
     await new Promise((r) => setTimeout(r, 5))
     const grid = document.querySelector('.fp-grid')
-    expect(grid?.getAttribute('role')).toBe('listbox')
+    expect(grid?.getAttribute('role')).toBe('grid')
     const cards = document.querySelectorAll<HTMLElement>('.fp-card')
     expect(cards).toHaveLength(3)
-    expect(cards[0]?.getAttribute('role')).toBe('option')
+    expect(cards[0]?.getAttribute('role')).toBe('row')
     // roving tabindex: only the active card is tabbable
     expect(cards[0]?.getAttribute('tabindex')).toBe('0')
     expect(cards[1]?.getAttribute('tabindex')).toBe('-1')
