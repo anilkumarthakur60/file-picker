@@ -12,11 +12,11 @@
   "dependencies": {
     "@anil-labs/file-picker-core": "workspace:*",
     "@anil-labs/file-picker-solid": "workspace:*",
-    "solid-js": "^1.9.19"
+    "solid-js": "^1.9.21"
   },
   "devDependencies": {
-    "typescript": "^5.7.2",
-    "vite": "^8.4.4",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.6",
     "vite-plugin-solid": "^2.11.17"
   }
 }
